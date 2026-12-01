@@ -5,7 +5,7 @@
  * `x-dsh-restart: 1`，跟宿主路由的请求门对齐；服务端拒绝跨站请求时这里会
  * 表现为普通失败，不会静默当成功。
  *
- * 门禁规则（见 docs/superpowers/plans/2026-11-23-restart-dialog-one-button.md）：
+ * 门禁规则（见 docs/architecture.md「关键约束」与 docs/adr/0001）：
  * - 弹窗只有一颗「重启」：没勾「跳过检查」就先 POST precheck，三段全过才自动 POST restart；
  * - 勾上「我知道风险，跳过检查直接重启」= 跳过预检，直接 POST restart（用户 2026-11-23 要求）；
  * - 检查与重启期间按钮和勾选框都 disabled，避免一边检查一边重启；

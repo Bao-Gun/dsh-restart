@@ -117,8 +117,11 @@ bash check.sh
 | 路径 | 放什么 |
 |---|---|
 | `src/` | 代码 |
+| `GLOSSARY.md` | 领域词表 |
 | `docs/architecture.md` | 系统怎么跑 |
+| `docs/adr/` | 难逆转的决策与理由 |
 | `docs/gotchas.md` | 踩过的坑 |
+| `.scratch/` | issue 与 spec，进 git |
 | `.work/` | 草稿，不进 git |
 
 每类内容该写在哪、什么时候读哪个文件：见 `AGENTS.md`。
