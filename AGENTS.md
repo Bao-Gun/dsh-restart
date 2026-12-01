@@ -13,7 +13,6 @@
 | `docs/adr/` | 难逆转的决策：为什么这么定、放弃过什么。编号 `NNNN-slug.md` | 现状描述（那属于 `architecture.md`） |
 | `docs/gotchas.md` | 踩过的坑，只追加不整理 | 通用编程常识 |
 | `docs/README.md` | `docs/` 里的命名与分文件规则 | 项目说明 |
-| `.superpowers/` | superpowers 的执行工作台：进度、任务简报、评审包（自动忽略，别提交） | 任何要长期留的东西 |
 | `.work/` | 草稿、临时计划（不进 git） | 任何还要留下的东西 |
 | `.scratch/` | issue 与 spec：一 feature 一目录，含 `spec.md` 与 `issues/NN-*.md`（进 git） | 一次性草稿（放 `.work/`） |
 | `docs/agents/` | mattpocock 工程技能读的仓库配置：issue tracker、triage 标签、领域文档规则 | 需求、待办 |
@@ -51,7 +50,6 @@
 - 改了某个模块，同批改 `docs/architecture.md` 对应那段。
 - 领域词先查 `GLOSSARY.md` 再用，别另造同义词；定了新词就同批写进去。
 - 难逆转的决策写进 `docs/adr/`，`architecture.md` 只留「现在必须怎么做」并指过去。
-- `.superpowers/` 只由 superpowers 自己读写：不提交、不整理、不在里面手写东西。
 - `check.sh` 只准加严：删断言、加 `|| true`、改 `exit 0` 都算作弊。
 
 ## Agent skills
