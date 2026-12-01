@@ -22,6 +22,8 @@ export interface HelperConfig {
   /** 显式传入时优先于 basename(profileDir)。 */
   profileName?: string
   dshBin?: string
+  /** 宿主入口脚本（lib/bin.js）；与 dshBin 配合，等价于 `node <entry>`。 */
+  dshEntry?: string
   /** 插件状态路由的宽限，见 PLUGIN_READY_GRACE_MS。 */
   pluginGraceMs?: number
 }
@@ -78,6 +80,9 @@ export function parseHelperConfig(env: Record<string, string | undefined>): Help
 
   const dshBin = env.DSH_RESTART_DSH_BIN?.trim() ?? ''
   if (dshBin !== '') config.dshBin = dshBin
+
+  const dshEntry = env.DSH_RESTART_DSH_ENTRY?.trim() ?? ''
+  if (dshEntry !== '') config.dshEntry = dshEntry
 
   const rawGrace = env.DSH_RESTART_PLUGIN_GRACE_MS
   if (rawGrace !== undefined && rawGrace.trim() !== '') {

@@ -365,7 +365,7 @@ describe('runRestartHelper', () => {
     expect(lines.some((line) => line.includes('未在 500ms 内返回 200'))).toBe(true)
   })
 
-  it('自拉起时把显式 dshHome / profileName / dshBin 传下去', async () => {
+  it('自拉起时把显式 dshHome / profileName / dshBin / dshEntry 传下去', async () => {
     const clock = virtualClock()
     const { probe } = sequenceProbe([true, false, false, true])
     const starts: StartWebOptions[] = []
@@ -379,6 +379,7 @@ describe('runRestartHelper', () => {
         dshHome: '/srv/dsh-home',
         profileName: 'alpha',
         dshBin: '/opt/bin/dsh-x',
+        dshEntry: '/opt/x/lib/bin.js',
       },
       {
         probe,
@@ -396,6 +397,7 @@ describe('runRestartHelper', () => {
     expect(code).toBe(0)
     expect(starts[0]?.profileName).toBe('alpha')
     expect(starts[0]?.dshBin).toBe('/opt/bin/dsh-x')
+    expect(starts[0]?.dshEntry).toBe('/opt/x/lib/bin.js')
     expect(starts[0]?.env.DSH_HOME).toBe('/srv/dsh-home')
     const lines = await logLines()
     expect(lines.some((line) => line.includes('自拉起：dsh --profile alpha --port'))).toBe(true)
@@ -663,6 +665,7 @@ describe('parseHelperConfig', () => {
       DSH_RESTART_DSH_HOME: '/srv/dsh-home',
       DSH_RESTART_PROFILE_NAME: 'alpha',
       DSH_RESTART_DSH_BIN: '/opt/bin/dsh-x',
+      DSH_RESTART_DSH_ENTRY: '/opt/x/lib/bin.js',
       DSH_RESTART_PLUGIN_GRACE_MS: '2500',
     })
     expect(parsed.ok).toBe(true)
@@ -670,6 +673,7 @@ describe('parseHelperConfig', () => {
       expect(parsed.config.dshHome).toBe('/srv/dsh-home')
       expect(parsed.config.profileName).toBe('alpha')
       expect(parsed.config.dshBin).toBe('/opt/bin/dsh-x')
+      expect(parsed.config.dshEntry).toBe('/opt/x/lib/bin.js')
       expect(parsed.config.pluginGraceMs).toBe(2500)
     }
   })
@@ -767,6 +771,24 @@ describe('daemonRestartEnv：交给 daemon 的环境', () => {
   it('真 SSH 会话里已有的 SSH_CONNECTION 原样带过去', () => {
     const env = daemonRestartEnv({ SSH_CONNECTION: '10.0.0.1 5000 10.0.0.2 22' })
     expect(env.SSH_CONNECTION).toBe('10.0.0.1 5000 10.0.0.2 22')
+  })
+
+
+  it('把 DSH_RESTART_* 全部剥掉，daemon 拉起的新 web 不继承重启参数', () => {
+    const env = daemonRestartEnv({
+      PATH: '/bin',
+      DSH_HOME: '/h',
+      DSH_RESTART_PORT: '3080',
+      DSH_RESTART_DSH_BIN: '/opt/node',
+      DSH_RESTART_DSH_ENTRY: '/dsh/lib/bin.js',
+      DSH_RESTART_WEB_PID: '123',
+    })
+    expect(env.PATH).toBe('/bin')
+    expect(env.DSH_HOME).toBe('/h')
+    expect(env.DSH_RESTART_PORT).toBeUndefined()
+    expect(env.DSH_RESTART_DSH_BIN).toBeUndefined()
+    expect(env.DSH_RESTART_DSH_ENTRY).toBeUndefined()
+    expect(env.DSH_RESTART_WEB_PID).toBeUndefined()
   })
 
   it('不改动传进来的对象', () => {

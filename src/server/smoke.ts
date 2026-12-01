@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 
 import type { Failure } from '../shared/types'
 import { cloneCandidates } from './clone'
+import { formatDshCommand, resolveDshCommand } from './dsh-bin'
 
 /**
  * 预检 C：克隆当前 profile 到临时 DSH_HOME，另起一个 dsh web，等 /health，收未激活名单。
@@ -117,11 +118,6 @@ function describeCommand(outcome: CommandOutcome): string {
   if (outcome.timedOut) return '超时'
   const detail = tail(outcome.stderr)
   return '退出码 ' + String(outcome.code) + (detail === '' ? '' : '：' + detail)
-}
-
-/** 快检 A 与冒烟共用同一个二进制入口，避免一套 PATH 下快检 A 失败、冒烟却正常。 */
-function resolveDshBin(): string {
-  return process.env.DSH_RESTART_DSH_BIN ?? 'dsh'
 }
 
 /** 跑一个会自己退出的命令（cp / dump-config），超时会杀掉它。 */
@@ -507,9 +503,10 @@ export async function runDumpConfig(profileDir: string): Promise<Failure[]> {
   const profile = resolve(profileDir)
   const profileName = basename(profile)
   const home = dirname(dirname(profile))
-  const bin = resolveDshBin()
+  const dsh = resolveDshCommand()
+  const label = formatDshCommand(dsh)
 
-  const outcome = await runCommand(bin, ['--profile', profileName, '--dump-config'], {
+  const outcome = await runCommand(dsh.command, [...dsh.args, '--profile', profileName, '--dump-config'], {
     env: { ...process.env, DSH_HOME: home },
     timeoutMs: DUMP_CONFIG_TIMEOUT_MS,
   })
@@ -518,7 +515,7 @@ export async function runDumpConfig(profileDir: string): Promise<Failure[]> {
     return [
       {
         kind: 'config',
-        message: '无法启动 ' + bin + ' --dump-config：' + outcome.spawnError,
+        message: '无法启动 ' + label + ' --dump-config：' + outcome.spawnError,
       },
     ]
   }
@@ -527,7 +524,7 @@ export async function runDumpConfig(profileDir: string): Promise<Failure[]> {
       {
         kind: 'config',
         message:
-          bin +
+          label +
           ' --profile ' +
           profileName +
           ' --dump-config 在 ' +
@@ -540,7 +537,7 @@ export async function runDumpConfig(profileDir: string): Promise<Failure[]> {
     return [
       {
         kind: 'config',
-        message: bin + ' --profile ' + profileName + ' --dump-config 失败（' + describeCommand(outcome) + '）',
+        message: label + ' --profile ' + profileName + ' --dump-config 失败（' + describeCommand(outcome) + '）',
       },
     ]
   }
@@ -622,9 +619,10 @@ async function runWebInClone(
   profileName: string,
   timeoutMs: number,
 ): Promise<{ health: boolean; cleaned: boolean; failures: Failure[]; failedEntries: string[] }> {
-  const bin = resolveDshBin()
+  const dsh = resolveDshCommand()
+  const label = formatDshCommand(dsh)
   const homeNote = '（试跑 DSH_HOME: ' + tmpHome + '，仅克隆 profile 层）'
-  const child = spawn(bin, ['--profile', profileName, '--port', '0', '--no-open'], {
+  const child = spawn(dsh.command, [...dsh.args, '--profile', profileName, '--port', '0', '--no-open'], {
     env: { ...process.env, DSH_HOME: tmpHome, DSH_DAEMON_OPEN_BROWSER: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
@@ -703,7 +701,7 @@ async function runWebInClone(
     } else if (spawnErrors.length > 0) {
       failures.push({
         kind: 'boot',
-        message: '无法启动试跑实例（' + bin + '）：' + (spawnErrors[0] ?? '') + homeNote,
+        message: '无法启动试跑实例（' + label + '）：' + (spawnErrors[0] ?? '') + homeNote,
       })
     } else if (exitRecords.length > 0) {
       const exitState = exitRecords[0]!

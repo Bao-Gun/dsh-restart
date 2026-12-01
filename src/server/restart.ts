@@ -24,6 +24,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
+import { resolveDshCommand } from './dsh-bin'
+
 /** dsh web 的 /health 路径；daemon 与冒烟测试也用这个口径（200 才算活）。 */
 const HEALTH_PATH = '/health'
 /**
@@ -71,6 +73,8 @@ export interface StartWebOptions {
   env: NodeJS.ProcessEnv
   /** dsh 可执行文件；优先于 DSH_RESTART_DSH_BIN 与 PATH 里的 dsh。 */
   dshBin?: string
+  /** 宿主入口脚本（lib/bin.js）；与 dshBin（node）配合，等价于 `node <entry>`。 */
+  dshEntry?: string
 }
 
 export interface WebLaunchResult {
@@ -112,6 +116,8 @@ export interface RestartHelperOptions {
   profileName?: string
   /** 自拉起用的 dsh 可执行文件；已知就传。 */
   dshBin?: string
+  /** 宿主入口脚本；与 dshBin 配合，等价于 `node <entry>`。 */
+  dshEntry?: string
   /** 等插件状态路由的宽限，默认 5s（在 waitMs 之外）。 */
   pluginGraceMs?: number
 }
@@ -401,8 +407,21 @@ function acquireLock(lockPath: string, write: (message: string) => void): boolea
  * `/open-in-app/apps` 直接返回空表（issue #4）。功能正确性优先：老 daemon 上宁可多开
  * 一个标签页，也不能让重启出来的实例残废。真 SSH 会话里继承来的变量原样带过去，不动。
  */
+/**
+ * 去掉本插件内部用的 `DSH_RESTART_*`：它们只该给 helper 自己读，绝不能流进
+ * 重启出来的 web——daemon restart 会原样继承调用方 env，新 web 会把
+ * `DSH_RESTART_DSH_BIN`（node 路径）当成 dsh 命令，直接 `node --profile`。
+ */
+function stripRestartEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(base)) {
+    if (!key.startsWith('DSH_RESTART_')) env[key] = value
+  }
+  return env
+}
+
 export function daemonRestartEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...base, DSH_DAEMON_OPEN_BROWSER: '0' }
+  return { ...stripRestartEnv(base), DSH_DAEMON_OPEN_BROWSER: '0' }
 }
 
 function defaultStartDaemonRestart(logFd: number): DaemonRestartHandle {
@@ -426,10 +445,13 @@ function defaultStartDaemonRestart(logFd: number): DaemonRestartHandle {
 
 function defaultStartWeb(options: StartWebOptions): WebLaunchResult {
   const command = options.dshBin?.trim() || process.env.DSH_RESTART_DSH_BIN?.trim() || 'dsh'
+  // 宿主入口（lib/bin.js）交给当前 node 跑，避免 helper 的 PATH 里没有 dsh。
+  const entry = options.dshEntry?.trim() || process.env.DSH_RESTART_DSH_ENTRY?.trim() || ''
+  const prefix = entry === '' ? [] : [entry]
   try {
     const child = spawnProcess(
       command,
-      ['--profile', options.profileName, '--port', String(options.port), '--no-open'],
+      [...prefix, '--profile', options.profileName, '--port', String(options.port), '--no-open'],
       {
         detached: true,
         stdio: ['ignore', options.logFd, options.logFd],
@@ -467,7 +489,7 @@ function defaultKillWeb(pid: number): void {
  */
 function webEnv(dshHome: string | undefined, profileDir: string): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    ...stripRestartEnv(process.env),
     DSH_HOME: dshHome ?? dirname(dirname(profileDir)),
     DSH_DAEMON_OPEN_BROWSER: '0',
   }
@@ -666,6 +688,7 @@ export async function runRestartHelper(
       env: webEnv(dshHome, profileDir),
     }
     if (options.dshBin !== undefined) launchOptions.dshBin = options.dshBin
+    if (options.dshEntry !== undefined) launchOptions.dshEntry = options.dshEntry
     const launch = startWeb(launchOptions)
     if (launch.error !== undefined) {
       write(`自拉起失败：${launch.error}`)
@@ -712,7 +735,17 @@ export function scheduleRestart(options: ScheduleRestartOptions, deps: ScheduleR
     // 显式入参优先：helper 不再靠路径反推 profile 位置。
     if (options.dshHome !== undefined) env.DSH_RESTART_DSH_HOME = resolve(options.dshHome)
     if (options.profileName !== undefined) env.DSH_RESTART_PROFILE_NAME = options.profileName
-    if (options.dshBin !== undefined) env.DSH_RESTART_DSH_BIN = options.dshBin
+    if (options.dshBin !== undefined) {
+      env.DSH_RESTART_DSH_BIN = options.dshBin
+    } else {
+      // 不传 dshBin 时，把本进程（通常就是 dsh web）推出来的入口一起交给 helper；
+      // helper 的 argv[1] 是 helper.js，自己推不出来，PATH 里也可能没有 dsh。
+      const dsh = resolveDshCommand(deps.env ?? process.env)
+      if (dsh.args.length > 0) {
+        env.DSH_RESTART_DSH_BIN = dsh.command
+        env.DSH_RESTART_DSH_ENTRY = dsh.args[0]
+      }
+    }
 
     const spawnHelper = deps.spawn
     if (spawnHelper === undefined) {

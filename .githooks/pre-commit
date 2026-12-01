@@ -2,12 +2,14 @@
 # 文档漂移的反向检查：文档里点过名的源文件被改了，那份文档必须同批改。
 # 启用：git config core.hooksPath .githooks
 changed=$(git diff --cached --name-only --diff-filter=ACM)
-srcs=$(printf '%s\n' "$changed" | grep -E '^(src|app|lib)/.*\.(py|ts|tsx|js|go|rs)$' || true)
+# 只看手写源码。lib/ 是构建产物：文档提到它是在讲发版流程与产物约束，
+# 不是在描述它的行为；而且 lib/ 变了必然伴随 src/ 变，src/ 这一路已经覆盖了漂移信号。
+srcs=$(printf '%s\n' "$changed" | grep -E '^(src|app)/.*\.(py|ts|tsx|js|go|rs)$' || true)
 [ -z "$srcs" ] && exit 0
 fail=0
 for f in $srcs; do
-  # docs/superpowers/ 是历史原件，写完不再改，不能因为源文件变了就拦提交
-  refs=$(grep -rlF --include='*.md' "${f}" docs specs 2>/dev/null | grep -v '^docs/superpowers/' || true)
+  # 只搜 docs/、specs/ 与词表。.scratch/ 是当时的工单与设计稿，写完不再改，不参与漂移检查。
+  refs=$(grep -rlF --include='*.md' "${f}" docs specs GLOSSARY.md 2>/dev/null || true)
   for d in $refs; do
     if ! printf '%s\n' "$changed" | grep -qx "${d}"; then
       echo "[doc-drift] ${d} 引用了 ${f} - 但这次没一起改" >&2

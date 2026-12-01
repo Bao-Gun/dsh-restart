@@ -15,6 +15,7 @@ import {
   killProcessTree,
   parseNotActivated,
   parsePsIdentity,
+  runDumpConfig,
 } from '../src/server/smoke'
 import type { CommandOutcome } from '../src/server/smoke'
 
@@ -418,4 +419,35 @@ describe('冒烟克隆：超时预算与失败文案', () => {
     expect(exitText).toBe("cp -c -R：退出码 1：cp: invalid option -- 'c'")
     expect(exitText).not.toContain('克隆超时')
   })
+})
+describe('runDumpConfig 的 dsh 入口（launchd 场景）', () => {
+  it('宿主入口是 @deepseek-ai/dsh 时，PATH 里没有 dsh 也能跑 dump-config', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-smoke-bin-'))
+    const savedArgv1 = process.argv[1]
+    const savedPath = process.env.PATH
+    const savedBin = process.env.DSH_RESTART_DSH_BIN
+    try {
+      const pkg = join(root, 'host')
+      await mkdir(join(pkg, 'lib'), { recursive: true })
+      await writeFile(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }))
+      const entry = join(pkg, 'lib', 'bin.js')
+      // 假 dsh：无视参数，输出空 JSON 后正常退出
+      await writeFile(entry, "process.stdout.write('{}')")
+      const profileDir = join(root, 'home', 'profiles', 'web')
+      await mkdir(profileDir, { recursive: true })
+
+      process.argv[1] = entry
+      process.env.PATH = '/usr/bin:/bin'
+      delete process.env.DSH_RESTART_DSH_BIN
+
+      const failures = await runDumpConfig(profileDir)
+      expect(failures).toEqual([])
+    } finally {
+      process.argv[1] = savedArgv1
+      process.env.PATH = savedPath
+      if (savedBin === undefined) delete process.env.DSH_RESTART_DSH_BIN
+      else process.env.DSH_RESTART_DSH_BIN = savedBin
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 20_000)
 })
