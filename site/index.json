@@ -48,14 +48,14 @@
       "versions": [
         {
           "version": "0.2.2",
-          "publishTimestamp": 1795663406,
+          "publishTimestamp": 1796142087,
           "engines": {
             "dsh": ">=0.2.2-rc.5"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/Bao-Gun/dsh-restart.git",
-            "commit": "1cba638255b4d6c77698d762d39794d4d15af920"
+            "commit": "aa615f2653745e85a4ca5cc434aab5b704044a21"
           }
         }
       ]
