@@ -23,8 +23,14 @@ import { formatDshCommand, resolveDshCommand } from './dsh-bin'
 
 const execFileAsync = promisify(execFile)
 
-/** 轮询窗口 12s；总墙钟约 13s：克隆约 5s + 启动约 5s + SIGTERM 宽限 2s + 删两万多个文件。 */
-const DEFAULT_SMOKE_TIMEOUT_MS = 12_000
+/**
+ * 启动等待窗口。实测本机冷启动 5-8s，原来给 12s 只有 1.5 倍余量，机器一忙（构建、索引、
+ * 别的 dsh 实例）就偶发假红（2026-12-02 实机踩到：12000ms 没打印 Web URL，stderr 还空）。
+ * 给到 30s 约 4 倍余量；机器特别慢可以用 DSH_RESTART_SMOKE_TIMEOUT_MS 再放宽。
+ */
+export const DEFAULT_SMOKE_TIMEOUT_MS = 30_000
+/** 覆盖启动等待窗口（毫秒）。非正整数一律忽略，回落到默认值。 */
+export const SMOKE_TIMEOUT_ENV = 'DSH_RESTART_SMOKE_TIMEOUT_MS'
 const DUMP_CONFIG_TIMEOUT_MS = 20_000
 export const CLONE_TIMEOUT_MS = 60_000
 export const COPY_TIMEOUT_MS = 120_000
@@ -111,6 +117,38 @@ function tail(text: string, limit = 500): string {
   const trimmed = text.trim()
   if (trimmed === '') return ''
   return trimmed.length > limit ? '…' + trimmed.slice(-limit) : trimmed
+}
+
+/** 解析启动等待窗口：环境变量给了正整数就用它，否则用默认值（30s）。 */
+export function resolveSmokeTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env[SMOKE_TIMEOUT_ENV]
+  if (raw === undefined) return DEFAULT_SMOKE_TIMEOUT_MS
+  const parsed = Number(raw.trim())
+  if (!Number.isInteger(parsed) || parsed <= 0) return DEFAULT_SMOKE_TIMEOUT_MS
+  return parsed
+}
+
+/**
+ * 「等了 N ms 没打印 Web URL」的失败文案。
+ *
+ * 原来的坑：只 tail(stderr)，而 dsh 把 devtools 行和别的前置输出写在 stdout，stderr 是空的，
+ * 于是失败信息一个字的线索都没有（2026-12-02 实机就是 stderr 空）。stderr 有内容仍优先它
+ * （那里是告警本体），stderr 空才退到 stdout 末段，两边都空就不拼空冒号。
+ */
+export function describeNoUrlFailure(context: {
+  timeoutMs: number
+  stdout: string
+  stderr: string
+  homeNote: string
+}): string {
+  const stderrTail = tail(context.stderr)
+  let detail = ''
+  if (stderrTail !== '') detail = '：' + stderrTail
+  else {
+    const stdoutTail = tail(context.stdout)
+    if (stdoutTail !== '') detail = '（stdout 末段：' + stdoutTail + '）'
+  }
+  return '试跑实例在 ' + String(context.timeoutMs) + 'ms 内没有打印 Web URL' + detail + context.homeNote
 }
 
 function describeCommand(outcome: CommandOutcome): string {
@@ -726,15 +764,9 @@ async function runWebInClone(
           homeNote,
       })
     } else if (port === null) {
-      const detail = tail(stderr)
       failures.push({
         kind: 'boot',
-        message:
-          '试跑实例在 ' +
-          String(timeoutMs) +
-          'ms 内没有打印 Web URL' +
-          (detail === '' ? '' : '：' + detail) +
-          homeNote,
+        message: describeNoUrlFailure({ timeoutMs, stdout, stderr, homeNote }),
       })
     } else {
       const probe = lastProbeError === '' ? '' : '，最后探活错误：' + lastProbeError
@@ -779,7 +811,7 @@ export async function runSmoke(options: SmokeOptions): Promise<SmokeResult> {
   const startedAt = Date.now()
   const profileDir = resolve(options.profileDir)
   const profileName = basename(profileDir)
-  const timeoutMs = options.timeoutMs ?? DEFAULT_SMOKE_TIMEOUT_MS
+  const timeoutMs = options.timeoutMs ?? resolveSmokeTimeoutMs()
   const failures: Failure[] = []
   let health = false
   let processesCleaned = true

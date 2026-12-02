@@ -8,13 +8,16 @@ import { describe, expect, it } from 'vitest'
 import {
   CLONE_TIMEOUT_MS,
   COPY_TIMEOUT_MS,
+  DEFAULT_SMOKE_TIMEOUT_MS,
   cleanupStaleSmokeDirs,
   cloneAttemptTimeoutMs,
   describeCloneAttempt,
+  describeNoUrlFailure,
   diffFailedEntries,
   killProcessTree,
   parseNotActivated,
   parsePsIdentity,
+  resolveSmokeTimeoutMs,
   runDumpConfig,
 } from '../src/server/smoke'
 import type { CommandOutcome } from '../src/server/smoke'
@@ -420,6 +423,49 @@ describe('冒烟克隆：超时预算与失败文案', () => {
     expect(exitText).not.toContain('克隆超时')
   })
 })
+describe('冒烟启动等待：预算可覆盖，失败文案带 stdout 末段', () => {
+  const HOME_NOTE = '（试跑 DSH_HOME: /tmp/x，仅克隆 profile 层）'
+
+  it('默认预算给足余量，并可用 DSH_RESTART_SMOKE_TIMEOUT_MS 覆盖', () => {
+    // 实测本机启动 6-8s；12s 只有 1.5 倍余量，负载一抖就假红（2026-12-02 实际踩到）
+    expect(DEFAULT_SMOKE_TIMEOUT_MS).toBeGreaterThanOrEqual(30_000)
+    expect(resolveSmokeTimeoutMs({})).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
+    expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: '  45000 ' })).toBe(45_000)
+    expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: '0' })).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
+    expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: '-1' })).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
+    expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: 'abc' })).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
+  })
+
+  it('stderr 有内容时优先展示 stderr', () => {
+    const text = describeNoUrlFailure({
+      timeoutMs: 30_000,
+      stdout: 'dsh inspector: devtools://x',
+      stderr: 'dsh web: warning: 1 entry did not activate',
+      homeNote: HOME_NOTE,
+    })
+    expect(text).toContain('30000ms 内没有打印 Web URL')
+    expect(text).toContain('did not activate')
+    expect(text).not.toContain('stdout 末段')
+    expect(text.endsWith(HOME_NOTE)).toBe(true)
+  })
+
+  it('stderr 为空但 stdout 有输出时带上 stdout 末段（原来这条线索会丢）', () => {
+    const text = describeNoUrlFailure({
+      timeoutMs: 30_000,
+      stdout: 'dsh inspector: devtools://devtools/bundled/devtools_app.html?ws=127.0.0.1:9231/x',
+      stderr: '',
+      homeNote: HOME_NOTE,
+    })
+    expect(text).toContain('stdout 末段')
+    expect(text).toContain('devtools://')
+  })
+
+  it('两边都空时不拼空冒号', () => {
+    const text = describeNoUrlFailure({ timeoutMs: 30_000, stdout: '', stderr: '', homeNote: HOME_NOTE })
+    expect(text).toBe('试跑实例在 30000ms 内没有打印 Web URL' + HOME_NOTE)
+  })
+})
+
 describe('runDumpConfig 的 dsh 入口（launchd 场景）', () => {
   it('宿主入口是 @deepseek-ai/dsh 时，PATH 里没有 dsh 也能跑 dump-config', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-smoke-bin-'))
@@ -443,8 +489,10 @@ describe('runDumpConfig 的 dsh 入口（launchd 场景）', () => {
       const failures = await runDumpConfig(profileDir)
       expect(failures).toEqual([])
     } finally {
-      process.argv[1] = savedArgv1
-      process.env.PATH = savedPath
+      if (savedArgv1 === undefined) process.argv.length = 1
+      else process.argv[1] = savedArgv1
+      if (savedPath === undefined) delete process.env.PATH
+      else process.env.PATH = savedPath
       if (savedBin === undefined) delete process.env.DSH_RESTART_DSH_BIN
       else process.env.DSH_RESTART_DSH_BIN = savedBin
       await rm(root, { recursive: true, force: true })
