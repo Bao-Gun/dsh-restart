@@ -9,6 +9,7 @@ import {
   CLONE_TIMEOUT_MS,
   COPY_TIMEOUT_MS,
   DEFAULT_SMOKE_TIMEOUT_MS,
+  SMOKE_TIMEOUT_MAX_MS,
   cleanupStaleSmokeDirs,
   cloneAttemptTimeoutMs,
   describeCloneAttempt,
@@ -54,7 +55,7 @@ function groupAlive(pid: number): boolean {
 
 /** 把目录 mtime 拨老，绕过「年轻目录视为在飞」的保护。 */
 async function makeOld(dir: string): Promise<void> {
-  const past = new Date(Date.now() - 60_000)
+  const past = new Date(Date.now() - 120_000)
   await utimes(dir, past, past)
 }
 
@@ -434,6 +435,12 @@ describe('冒烟启动等待：预算可覆盖，失败文案带 stdout 末段',
     expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: '0' })).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
     expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: '-1' })).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
     expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: 'abc' })).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
+    // 只认纯十进制：带单位/科学计数/十六进制一律当没设，别让手滑字符串变成离谱窗口
+    expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: '30s' })).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
+    expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: '1e3' })).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
+    expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: '0x10' })).toBe(DEFAULT_SMOKE_TIMEOUT_MS)
+    // 超大值夹到上限，不能让预检挂几天
+    expect(resolveSmokeTimeoutMs({ DSH_RESTART_SMOKE_TIMEOUT_MS: '999999999' })).toBe(SMOKE_TIMEOUT_MAX_MS)
   })
 
   it('stderr 有内容时优先展示 stderr', () => {
@@ -460,9 +467,9 @@ describe('冒烟启动等待：预算可覆盖，失败文案带 stdout 末段',
     expect(text).toContain('devtools://')
   })
 
-  it('两边都空时不拼空冒号', () => {
+  it('两边都空时明确说「期间无任何输出」，不拼空冒号', () => {
     const text = describeNoUrlFailure({ timeoutMs: 30_000, stdout: '', stderr: '', homeNote: HOME_NOTE })
-    expect(text).toBe('试跑实例在 30000ms 内没有打印 Web URL' + HOME_NOTE)
+    expect(text).toBe('试跑实例在 30000ms 内没有打印 Web URL（期间无任何输出）' + HOME_NOTE)
   })
 })
 

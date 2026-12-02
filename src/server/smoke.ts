@@ -29,8 +29,10 @@ const execFileAsync = promisify(execFile)
  * 给到 30s 约 4 倍余量；机器特别慢可以用 DSH_RESTART_SMOKE_TIMEOUT_MS 再放宽。
  */
 export const DEFAULT_SMOKE_TIMEOUT_MS = 30_000
-/** 覆盖启动等待窗口（毫秒）。非正整数一律忽略，回落到默认值。 */
+/** 覆盖启动等待窗口（毫秒）。必须是纯数字，超上限按上限夹住，非法值回落到默认值。 */
 export const SMOKE_TIMEOUT_ENV = 'DSH_RESTART_SMOKE_TIMEOUT_MS'
+/** 环境变量能给到的上限：再慢的机器也不该让预检干等超过 2 分钟。 */
+export const SMOKE_TIMEOUT_MAX_MS = 120_000
 const DUMP_CONFIG_TIMEOUT_MS = 20_000
 export const CLONE_TIMEOUT_MS = 60_000
 export const COPY_TIMEOUT_MS = 120_000
@@ -64,8 +66,11 @@ const SMOKE_DIR_PREFIX = 'dsh-smoke-'
 const RUN_PID_FILE = 'run.pid'
 /** 试跑实例的 pid + 身份（lstart/command）；清扫前必须比对，防止 pid 复用误杀。 */
 const DSH_IDENTITY_FILE = 'dsh.json'
-/** 比一次冒烟（总墙钟约 15s）更保守；更年轻的目录可能正被并发冒烟使用。 */
-const STALE_DIR_MIN_AGE_MS = 30_000
+/**
+ * 刚建出来、比这更年轻的目录一律不碰（可能在飞）。普通冒烟墙钟约克隆 + 30s 启动 + 清理 ≈ 40s，
+ * 所以阈值要比它大；真正的并发保护是 run.pid 存活判定（进程活着就跳过），年龄只挡「刚 mkdtemp」。
+ */
+const STALE_DIR_MIN_AGE_MS = 60_000
 
 export interface SmokeOptions {
   profileDir: string
@@ -119,13 +124,18 @@ function tail(text: string, limit = 500): string {
   return trimmed.length > limit ? '…' + trimmed.slice(-limit) : trimmed
 }
 
-/** 解析启动等待窗口：环境变量给了正整数就用它，否则用默认值（30s）。 */
+/**
+ * 解析启动等待窗口：环境变量只认纯十进制数字（'30s' / '1e3' / '0x10' 一律当没设），
+ * 0 或非法回落默认值，超过 SMOKE_TIMEOUT_MAX_MS 夹到上限——否则一个手滑的大数会让预检挂很久。
+ */
 export function resolveSmokeTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env[SMOKE_TIMEOUT_ENV]
   if (raw === undefined) return DEFAULT_SMOKE_TIMEOUT_MS
-  const parsed = Number(raw.trim())
-  if (!Number.isInteger(parsed) || parsed <= 0) return DEFAULT_SMOKE_TIMEOUT_MS
-  return parsed
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return DEFAULT_SMOKE_TIMEOUT_MS
+  const parsed = Number(trimmed)
+  if (parsed <= 0) return DEFAULT_SMOKE_TIMEOUT_MS
+  return Math.min(parsed, SMOKE_TIMEOUT_MAX_MS)
 }
 
 /**
@@ -146,7 +156,7 @@ export function describeNoUrlFailure(context: {
   if (stderrTail !== '') detail = '：' + stderrTail
   else {
     const stdoutTail = tail(context.stdout)
-    if (stdoutTail !== '') detail = '（stdout 末段：' + stdoutTail + '）'
+    detail = stdoutTail === '' ? '（期间无任何输出）' : '（stdout 末段：' + stdoutTail + '）'
   }
   return '试跑实例在 ' + String(context.timeoutMs) + 'ms 内没有打印 Web URL' + detail + context.homeNote
 }
